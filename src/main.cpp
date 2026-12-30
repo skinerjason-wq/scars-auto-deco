@@ -5,6 +5,7 @@
 #include <array>
 #include <random>
 #include <unordered_set>
+#include <vector>
 
 using namespace geode::prelude;
 
@@ -12,22 +13,38 @@ namespace {
 
 struct Preset {
     char const* name;
-    int sections;
     int hazardRate;
-    int maxHazards;
+    int doubleSpikeRate;
+    int tripleSpikeRate;
+    int platformRate;
+};
+
+struct LengthPreset {
+    char const* name;
+    char const* duration;
+    int sections;
 };
 
 constexpr std::array<Preset, 10> PRESETS{{
-    {"Easy", 36, 18, 1},
-    {"Normal", 38, 24, 1},
-    {"Hard", 40, 30, 2},
-    {"Harder", 42, 38, 2},
-    {"Insane", 44, 46, 2},
-    {"Easy Demon", 46, 52, 3},
-    {"Medium Demon", 48, 60, 3},
-    {"Hard Demon", 50, 68, 4},
-    {"Insane Demon", 52, 76, 4},
-    {"Extreme Demon", 54, 84, 5},
+    {"Easy", 16, 0, 0, 0},
+    {"Normal", 24, 0, 0, 0},
+    {"Hard", 32, 10, 0, 0},
+    {"Harder", 40, 18, 0, 4},
+    {"Insane", 48, 25, 0, 8},
+    {"Easy Demon", 56, 34, 4, 10},
+    {"Medium Demon", 64, 42, 8, 14},
+    {"Hard Demon", 72, 50, 14, 18},
+    {"Insane Demon", 78, 58, 20, 22},
+    {"Extreme Demon", 84, 65, 28, 26},
+}};
+
+constexpr std::array<LengthPreset, 6> LENGTHS{{
+    {"Mini", "~25 seconds", 25},
+    {"Short", "~45 seconds", 45},
+    {"Medium", "~90 seconds", 90},
+    {"Long", "~3 minutes", 180},
+    {"XL", "~5 minutes", 300},
+    {"XXL", "~8 minutes", 480},
 }};
 
 constexpr int FLOOR_OBJECT = 1;
@@ -35,6 +52,15 @@ constexpr int SPIKE_OBJECT = 8;
 constexpr int PULSE_TRIGGER = 1009;
 constexpr float GRID = 30.f;
 constexpr float SECTION_WIDTH = 300.f;
+
+struct SectionLayout {
+    float x;
+    int spikeCell;
+    int spikeCount;
+    bool hasPlatform;
+    float platformY;
+    int group;
+};
 
 ccColor3B paletteColor(int section, int tier) {
     auto hue = (section * 29 + tier * 19) % 255;
@@ -53,79 +79,122 @@ GameObject* placeObject(LevelEditorLayer* editor, int id, float x, float y, ccCo
     return object;
 }
 
-void generateSection(LevelEditorLayer* editor, float startX, int tier, Preset const& preset) {
-    auto seed = static_cast<unsigned int>(startX * 17.f + (tier + 1) * 7919);
+std::vector<SectionLayout> createLayout(
+    LevelEditorLayer* editor,
+    float startX,
+    int tier,
+    Preset const& preset,
+    LengthPreset const& length
+) {
+    auto seed = static_cast<unsigned int>(startX * 17.f + (tier + 1) * 7919 + length.sections * 104729);
     std::mt19937 random(seed);
     std::uniform_int_distribution<int> roll(0, 99);
-
     std::unordered_set<int> excludedGroups;
+    std::vector<SectionLayout> layout;
+    layout.reserve(static_cast<size_t>(length.sections));
 
-    for (int section = 0; section < preset.sections; ++section) {
+    for (int section = 0; section < length.sections; ++section) {
         auto x = startX + section * SECTION_WIDTH;
-        auto color = paletteColor(section, tier);
+        auto safeBreak = section % 5 == 4;
+        auto hasHazard = !safeBreak && roll(random) < preset.hazardRate;
+        auto spikeCount = 0;
+        if (hasHazard) {
+            spikeCount = 1;
+            if (roll(random) < preset.doubleSpikeRate) {
+                spikeCount = 2;
+            }
+            if (spikeCount == 2 && roll(random) < preset.tripleSpikeRate) {
+                spikeCount = 3;
+            }
+        }
+        auto spikeCell = 3 + roll(random) % 4;
+        auto hasPlatform = !safeBreak && tier >= 3 && roll(random) < preset.platformRate;
+        auto platformY = tier < 6
+            ? 105.f
+            : 135.f + static_cast<float>(roll(random) % 2) * GRID;
+        auto group = editor->getNextFreeGroupID(excludedGroups);
+        if (group > 0) {
+            excludedGroups.insert(group);
+        }
+
+        layout.push_back({x, spikeCell, spikeCount, hasPlatform, platformY, group});
+    }
+
+    return layout;
+}
+
+void generateLayout(LevelEditorLayer* editor, std::vector<SectionLayout> const& layout, int tier) {
+    for (auto const& section : layout) {
+        auto color = paletteColor(static_cast<int>(section.x / SECTION_WIDTH), tier);
+
+        for (int cell = 0; cell < 10; ++cell) {
+            placeObject(editor, FLOOR_OBJECT, section.x + cell * GRID, 15.f, color);
+        }
+
+        for (int spike = 0; spike < section.spikeCount; ++spike) {
+            auto spikeX = section.x + (section.spikeCell + spike) * GRID;
+            auto object = placeObject(editor, SPIKE_OBJECT, spikeX, 45.f, color);
+            if (object && section.group > 0) {
+                object->addToGroup(section.group);
+            }
+        }
+
+        if (section.hasPlatform) {
+            for (int cell = 0; cell < 3; ++cell) {
+                auto platform = placeObject(
+                    editor,
+                    FLOOR_OBJECT,
+                    section.x + 150.f + cell * GRID,
+                    section.platformY,
+                    color
+                );
+                if (platform && section.group > 0) {
+                    platform->addToGroup(section.group);
+                }
+            }
+
+            if (tier >= 7) {
+                placeObject(editor, SPIKE_OBJECT, section.x + 180.f, section.platformY + GRID, color);
+            }
+        }
+    }
+}
+
+void decorateLayout(LevelEditorLayer* editor, std::vector<SectionLayout> const& layout, int tier) {
+    for (auto const& section : layout) {
+        auto sectionIndex = static_cast<int>(section.x / SECTION_WIDTH);
+        auto color = paletteColor(sectionIndex, tier);
         auto shadow = ccColor3B{
             static_cast<GLubyte>(color.r / 3),
             static_cast<GLubyte>(color.g / 3),
             static_cast<GLubyte>(color.b / 3),
         };
 
-        for (int cell = 0; cell < 10; ++cell) {
-            auto floorX = x + cell * GRID;
-            placeObject(editor, FLOOR_OBJECT, floorX, 15.f, color);
-
-            if (cell % 2 == 0) {
-                placeObject(editor, FLOOR_OBJECT, floorX, -15.f, shadow);
-                placeObject(editor, FLOOR_OBJECT, floorX, -45.f, shadow);
-            }
-        }
-
-        auto group = editor->getNextFreeGroupID(excludedGroups);
-        if (group > 0) {
-            excludedGroups.insert(group);
-        }
-
-        for (int hazard = 0; hazard < preset.maxHazards; ++hazard) {
-            if (roll(random) >= preset.hazardRate) {
-                continue;
-            }
-
-            auto hazardX = x + 60.f + static_cast<float>(roll(random) % 7) * GRID;
-            auto spike = placeObject(editor, SPIKE_OBJECT, hazardX, 45.f, color);
-            if (spike && group > 0) {
-                spike->addToGroup(group);
-            }
-
-            if (tier >= 5 && hazard == 0 && roll(random) < (tier - 3) * 10) {
-                placeObject(editor, SPIKE_OBJECT, hazardX + GRID, 45.f, color);
-            }
-        }
-
-        if (tier >= 2 && section % 2 == 0) {
-            auto platformY = tier < 5
-                ? 105.f
-                : 135.f + static_cast<float>(roll(random) % 3) * GRID;
-            auto platformX = x + 120.f;
-            for (int cell = 0; cell < 3; ++cell) {
-                auto platform = placeObject(editor, FLOOR_OBJECT, platformX + cell * GRID, platformY, color);
-                if (platform && group > 0) {
-                    platform->addToGroup(group);
+        for (int cell = 0; cell < 10; cell += 2) {
+            for (int layer = 1; layer <= 2; ++layer) {
+                auto object = placeObject(
+                    editor,
+                    FLOOR_OBJECT,
+                    section.x + cell * GRID,
+                    15.f - layer * GRID,
+                    shadow
+                );
+                if (object && section.group > 0) {
+                    object->addToGroup(section.group);
                 }
             }
-            if (tier >= 6) {
-                placeObject(editor, SPIKE_OBJECT, platformX + GRID, platformY + GRID, color);
-            }
         }
 
-        if (group > 0) {
+        if (section.group > 0) {
             auto pulse = typeinfo_cast<EffectGameObject*>(
-                editor->createObject(PULSE_TRIGGER, ccp(x + 15.f, -105.f), false)
+                editor->createObject(PULSE_TRIGGER, ccp(section.x + 15.f, 45.f), false)
             );
             if (pulse) {
-                pulse->setTargetID(group);
-                pulse->m_duration = .35f;
-                pulse->m_fadeInDuration = .08f;
-                pulse->m_holdDuration = .08f;
-                pulse->m_fadeOutDuration = .19f;
+                pulse->setTargetID(section.group);
+                pulse->m_duration = .45f;
+                pulse->m_fadeInDuration = .1f;
+                pulse->m_holdDuration = .1f;
+                pulse->m_fadeOutDuration = .25f;
                 pulse->m_pulseMode = 0;
                 pulse->m_pulseTargetType = 0;
                 pulse->m_triggerTargetColor = color;
@@ -183,11 +252,16 @@ class $modify(ScarsEditorUI, EditorUI) {
         auto configuredTier = Mod::get()->getSettingValue<int>("difficulty");
         auto tier = std::clamp(configuredTier, 0, static_cast<int>(PRESETS.size()) - 1);
         auto const& preset = PRESETS[static_cast<size_t>(tier)];
-        auto startX = std::max(300.f, m_editorLayer->getLastObjectX() + 600.f);
+        auto configuredLength = Mod::get()->getSettingValue<int>("length");
+        auto lengthIndex = std::clamp(configuredLength, 0, static_cast<int>(LENGTHS.size()) - 1);
+        auto const& length = LENGTHS[static_cast<size_t>(lengthIndex)];
+        auto startX = std::max(0.f, m_editorLayer->getLastObjectX() + GRID);
 
         auto description = fmt::format(
-            "Append a {} section to this level? The generated route includes layered scenery and animated pulse triggers. Save a backup first if you want to keep the level unchanged.",
-            preset.name
+            "Generate a {} {} layout ({}). It will append the playable route first, then add layered scenery and pulse animation. Save a backup first if you want to keep the original level unchanged.",
+            preset.name,
+            length.name,
+            length.duration
         );
 
         createQuickPopup(
@@ -195,14 +269,22 @@ class $modify(ScarsEditorUI, EditorUI) {
             description,
             "Cancel",
             "Generate",
-            [editor = Ref<LevelEditorLayer>(m_editorLayer), startX, tier, preset](auto*, bool confirmed) {
+            [editor = Ref<LevelEditorLayer>(m_editorLayer), startX, tier, preset, length](auto*, bool confirmed) {
                 if (!confirmed || !editor) {
                     return;
                 }
 
-                generateSection(editor, startX, tier, preset);
-                log::info("Generated a {} Auto Deco section at x={}.", preset.name, startX);
-                FLAlertLayer::create("Scars' Auto Deco", "Section generated. Save the level to keep it.", "Nice!")->show();
+                auto layout = createLayout(editor, startX, tier, preset, length);
+                generateLayout(editor, layout, tier);
+                decorateLayout(editor, layout, tier);
+                log::info(
+                    "Generated a {} {} Auto Deco layout ({} sections) at x={}.",
+                    preset.name,
+                    length.name,
+                    layout.size(),
+                    startX
+                );
+                FLAlertLayer::create("Scars' Auto Deco", "Layout generated and decorated. Save the level to keep it.", "Nice!")->show();
             }
         );
     }
