@@ -1,0 +1,21 @@
+{
+  "geode": "4.2.0",
+  "gd": {
+    "mac": "2.2081"
+  },
+  "id": "scars.autodeco",
+  "name": "Scars' Auto Deco",
+  "version": "1.0.0",
+  "developer": "Scars",
+  "description": "Fast, preset-driven level generation with layered 3D-style scenery and animated color pulses. macOS only.",
+  "settings": {
+    "difficulty": {
+      "name": "Difficulty preset (0-9)",
+      "description": "0 Easy, 1 Normal, 2 Hard, 3 Harder, 4 Insane, 5 Easy Demon, 6 Medium Demon, 7 Hard Demon, 8 Insane Demon, 9 Extreme Demon.",
+      "type": "int",
+      "default": 0,
+      "min": 0,
+      "max": 9
+    }
+  }
+}

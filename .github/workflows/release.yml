@@ -1,0 +1,34 @@
+name: Build macOS Geode package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build macOS mod
+        id: build
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          target: MacOS
+          sdk: latest
+      - name: Publish downloadable .geode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_OUTPUT: ${{ steps.build.outputs.build-output }}
+        run: |
+          package="$(find "$BUILD_OUTPUT" -maxdepth 1 -type f -name '*.geode' -print -quit)"
+          if [ -z "$package" ]; then
+            echo "The Geode build did not produce a .geode package." >&2
+            exit 1
+          fi
+          tag="macos-build-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" "$package" \
+            --title "Scars' Auto Deco $tag" \
+            --notes "macOS-only Geometry Dash mod package. Install the attached .geode file with Geode."
+        shell: bash
