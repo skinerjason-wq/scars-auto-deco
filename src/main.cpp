@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <random>
+#include <unordered_set>
 
 using namespace geode::prelude;
 
@@ -57,7 +58,7 @@ void generateSection(LevelEditorLayer* editor, float startX, int tier, Preset co
     std::mt19937 random(seed);
     std::uniform_int_distribution<int> roll(0, 99);
 
-    gd::unordered_set<int> excludedGroups;
+    std::unordered_set<int> excludedGroups;
 
     for (int section = 0; section < preset.sections; ++section) {
         auto x = startX + section * SECTION_WIDTH;
